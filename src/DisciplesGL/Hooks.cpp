@@ -4218,6 +4218,7 @@ namespace Hooks
 			townClass = config.screen.buildStruct || name && !StrCompare(name, ".?AVCCapitalInterf@@");
 			config.screen.strategic = name && !StrCompare(name, ".?AVCStratInterf@@");
 			config.screen.offer = name && (!StrCompare(name, ".?AVCDiploMsgBox@@") || !StrCompare(name, ".?AVCOfferInterf@@"));
+			config.screen.spellCast = name && !StrCompare(name, ".?AVCSpellCastInterf@@");
 			loadClass = name && (!StrCompare(name, ".?AVCLoadGameInterf@@") || !StrCompareNum(name, ".?AVCMenuLoad", 13));
 		}
 

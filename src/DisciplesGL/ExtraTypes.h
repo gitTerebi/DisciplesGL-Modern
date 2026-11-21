@@ -272,6 +272,7 @@ enum BindAction
 	BindQuickLoad,
 	BindBattleClose,
 	BindBattleLoad,
+	BindCastSpell,
 	BindCount
 };
 
@@ -281,6 +282,7 @@ enum BindScope
 	ScopeBattle,
 	ScopePopup,
 	ScopeScreen,
+	ScopeSpellCast,
 	ScopeAny
 };
 
@@ -506,6 +508,7 @@ struct ConfigItems {
 		BOOL strategic;
 		BOOL buildStruct;
 		BOOL offer;
+		BOOL spellCast;
 	} screen;
 
 	struct {

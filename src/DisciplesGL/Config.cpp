@@ -128,7 +128,8 @@ const BindInfo bindsList[] = {
 	"OtherParty", VK_TAB, FALSE, 0, ScopeBattle, 0, 0,
 	"QuickLoad", 'L', TRUE, VK_F9, ScopeMap, 0, VK_F9,
 	"BattleClose", VK_ESCAPE, FALSE, 0, ScopeBattle, 0, VK_SPACE,
-	"BattleLoad", 'L', TRUE, VK_F10, ScopeMap, 0, VK_F10
+	"BattleLoad", 'L', TRUE, VK_F10, ScopeMap, 0, VK_F10,
+	"CastSpell", VK_RETURN, FALSE, 0, ScopeSpellCast, 0, 0
 };
 
 const KeyName keyNames[] = {
@@ -1091,7 +1092,9 @@ namespace Config
 		case ScopeBattle:
 			return config.battle.active;
 		case ScopeScreen:
-			return config.screen.full;
+			return config.screen.full && !config.screen.spellCast;
+		case ScopeSpellCast:
+			return config.screen.spellCast;
 		default:
 			return config.screen.map;
 		}
