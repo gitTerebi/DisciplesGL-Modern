@@ -344,6 +344,7 @@ struct ConfigItems {
 	UINT msgMenu;
 	RendererType renderer;
 	BOOL hd;
+	BOOL hiResText;
 	BOOL bpp32Hooked;
 	BOOL resHooked;
 	BOOL alwaysActive;

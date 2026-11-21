@@ -348,6 +348,7 @@ namespace Config
 
 			{
 				config.hd = TRUE;
+				config.hiResText = TRUE;
 				config.image.aspect = TRUE;
 				config.image.vSync = FALSE;
 
@@ -419,6 +420,7 @@ namespace Config
 					ptr = Add(ptr, "SceneSort", *(INT*)&config.scene.sort.real, "Sort scenarios (0 - by title 'default'; 1 - by file name; 2 - by map size 'ascending'; 3 - by map size 'descending')");
 					ptr = Add(ptr, "Renderer", *(INT*)&config.renderer, "Image renderer (0 - auto 'default'; 1 - opengl 1.1; 2 - opengl 2.0; 3 - opengl 3.0; 4 - windows gdi)");
 					ptr = Add(ptr, "HD", config.hd, "Enables HD options, like 32 bpp rendering and different resolutions support (0 - no; 1 - yes 'default')");
+					ptr = Add(ptr, "HiResText", config.hiResText, "Draws game text with the high resolution fonts, needs HD (0 - no; 1 - yes 'default')");
 
 					if (config.type.sacred)
 					{
@@ -575,6 +577,7 @@ namespace Config
 					config.renderer = RendererAuto;
 
 				config.hd = (BOOL)Config::Get(CONFIG_WRAPPER, "HD", TRUE);
+				config.hiResText = (BOOL)Config::Get(CONFIG_WRAPPER, "HiResText", TRUE);
 				config.maximizedWindow = (BOOL)Config::Get(CONFIG_WRAPPER, "MaximizedWindow", FALSE);
 				config.skipTransitions.enabled = (BOOL)Config::Get(CONFIG_WRAPPER, "SkipTransitions", FALSE);
 				config.fasterEndTurn.enabled = (BOOL)Config::Get(CONFIG_WRAPPER, "FasterEndTurn", FALSE);

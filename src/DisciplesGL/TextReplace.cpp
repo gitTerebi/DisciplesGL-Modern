@@ -376,7 +376,7 @@ namespace TextReplace
 
 	BOOL Enabled()
 	{
-		return initialized && rendererReady && config.bpp32Hooked && !config.type.editor;
+		return initialized && rendererReady && config.bpp32Hooked && config.hiResText && !config.type.editor;
 	}
 
 	VOID SetRenderer(BOOL ready)
