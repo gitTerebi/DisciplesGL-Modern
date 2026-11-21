@@ -7095,6 +7095,13 @@ namespace Hooks
 		CopyFile(autoSaveFile, dst, FALSE);
 		TrimAutoSaveArchives(currentName);
 		DebugLog("Autosave copy turn=%u scenario=%s file=%s", info.turn, info.scenario, dst);
+
+		if (info.scenario[0] && info.turn == 1)
+		{
+			CHAR* slash = StrLastChar(dst, '\\');
+			StrPrint(slash ? slash + 1 : dst, "%s (Start).sg", currentName);
+			CopyFile(autoSaveFile, dst, FALSE);
+		}
 	}
 
 	HANDLE __stdcall CreateFileHook(LPCSTR lpFileName, DWORD dwDesiredAccess, DWORD dwShareMode, LPSECURITY_ATTRIBUTES lpSecurityAttributes, DWORD dwCreationDisposition, DWORD dwFlagsAndAttributes, HANDLE hTemplateFile)
