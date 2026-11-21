@@ -36,17 +36,21 @@
 namespace TurnOrder
 {
 	#define TURN_ORDER_SLOTS 13
-	// Discipl2.exe v3.01b 0x00646C69: the battle engine draws lower layer keys in front, units use 20 - 130, the big face 10
-	#define TURN_ORDER_LAYER 11
+	// Discipl2.exe v3.01b 0x006537F6: higher keys draw in front; units use 200 - 1305, effects 9100 and up
+	#define TURN_ORDER_LAYER 1000000
 	#define TURN_ORDER_GAP 4
-	#define TURN_ORDER_FACE_WIDTH 40
-	#define TURN_ORDER_FACE_HEIGHT 48
-	#define TURN_ORDER_BIG_FACE_WIDTH 48
-	#define TURN_ORDER_BIG_FACE_HEIGHT 58
+	#define TURN_ORDER_FACE_WIDTH 28
+	#define TURN_ORDER_FACE_HEIGHT 34
+	#define TURN_ORDER_BIG_FACE_WIDTH 34
+	#define TURN_ORDER_BIG_FACE_HEIGHT 41
 	#define TURN_ORDER_SLOT_WIDTH (TURN_ORDER_FACE_WIDTH + 4)
 	#define TURN_ORDER_BIG_EXTRA (TURN_ORDER_BIG_FACE_WIDTH - TURN_ORDER_FACE_WIDTH)
 	#define TURN_ORDER_TOP 6
 	#define TURN_ORDER_BAND 12
+	#define TURN_ORDER_HP_EM 11
+	#define TURN_ORDER_HP_SQUEEZE 75
+	#define TURN_ORDER_HP_EM_MIN 8
+	#define TURN_ORDER_HP_SAMPLES 4
 	#define TURN_ORDER_BAND_SHADE 156
 	#define TURN_ORDER_MARKER 26
 	#define TURN_ORDER_CRYSTAL_WIDTH 22
@@ -97,6 +101,7 @@ namespace TurnOrder
 		DWORD* face;
 		BYTE* facePixels;
 		DWORD* face2x;
+		BYTE* hp2x;
 		BYTE* pixels;
 		LONG hp;
 		LONG hpMax;
@@ -137,6 +142,7 @@ namespace TurnOrder
 	static const COLORREF turnIron = RGB(104, 108, 96);
 	static const COLORREF turnOutline = RGB(18, 16, 12);
 	static const COLORREF turnGold = RGB(232, 200, 64);
+	static const COLORREF turnHpColor = RGB(240, 232, 208);
 	static const COLORREF turnTeams[] = { RGB(110, 230, 110), RGB(240, 90, 70) };
 	// Interf.ff -IMAGES.OPT: DLG_BATTLE_A.PNG sits at 0,32 of DLG_BATTLE_A_LUNITGROUP, TurnArt's crystal 73,22 at 73,54
 	static const CHAR turnArtFrame[] = "DLG_BATTLE_A_LUNITGROUP";
@@ -152,6 +158,9 @@ namespace TurnOrder
 
 		if (card->face2x)
 			MemoryFree(card->face2x);
+
+		if (card->hp2x)
+			MemoryFree(card->hp2x);
 
 		if (card->pixels)
 			MemoryFree(card->pixels);
@@ -345,6 +354,178 @@ namespace TurnOrder
 		turnCrystal = TurnArt::Facet(&TurnArt::crystal, TURN_ORDER_CRYSTAL_WIDTH, TURN_ORDER_CRYSTAL_HEIGHT, turnOutline);
 	}
 
+	VOID ShortTurnHp(CHAR* text, LONG hp)
+	{
+		if (hp < 1000)
+			StrPrint(text, "%d", hp);
+		else if (hp < 10000)
+			StrPrint(text, "%d.%dk", hp / 1000, hp % 1000 / 100);
+		else
+			StrPrint(text, "%dk", hp / 1000);
+	}
+
+	LONG TurnHpAlpha(BYTE coverage)
+	{
+		return coverage + (coverage >> 7);
+	}
+
+	RECT ScanTurnInk(HDC dc, DWORD* bits, LONG width, LONG height, const CHAR* text, LONG length, LONG origin)
+	{
+		MemoryZero(bits, width * height * sizeof(DWORD));
+		TextOut(dc, origin, origin, text, length);
+		GdiFlush();
+
+		RECT res = { width, height, -1, -1 };
+		for (LONG y = 0; y < height; ++y)
+			for (LONG x = 0; x < width; ++x)
+				if (bits[y * width + x] & 0xFF00)
+				{
+					res.left = min(res.left, x);
+					res.right = max(res.right, x);
+					res.top = min(res.top, y);
+					res.bottom = max(res.bottom, y);
+				}
+
+		return res;
+	}
+
+	BYTE* RenderTurnHp(LONG hp, LONG hpMax, LONG faceWidth, LONG faceHeight, LONG scale)
+	{
+		LONG ss = TURN_ORDER_HP_SAMPLES * scale;
+		LONG drawWidth = faceWidth * ss * 2;
+		LONG drawHeight = TURN_ORDER_BAND * ss * 2;
+
+		BITMAPINFO info = {};
+		info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+		info.bmiHeader.biWidth = drawWidth;
+		info.bmiHeader.biHeight = -drawHeight;
+		info.bmiHeader.biPlanes = 1;
+		info.bmiHeader.biBitCount = 32;
+		info.bmiHeader.biCompression = BI_RGB;
+
+		HDC dc = CreateCompatibleDC(NULL);
+		if (!dc)
+			return NULL;
+
+		DWORD* bits = NULL;
+		HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (VOID**)&bits, NULL, 0);
+		if (!bitmap)
+		{
+			DeleteDC(dc);
+			return NULL;
+		}
+
+		HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+		HGDIOBJ oldFont = NULL;
+		HFONT font = NULL;
+		CHAR text[32];
+		LONG length = 0;
+		BOOL fits = FALSE;
+		for (DWORD pass = 0; pass < 2 && !fits; ++pass)
+		{
+			if (pass)
+			{
+				CHAR shortHp[16], shortHpMax[16];
+				ShortTurnHp(shortHp, hp);
+				ShortTurnHp(shortHpMax, hpMax);
+				length = StrPrint(text, "%s/%s", shortHp, shortHpMax);
+			}
+			else
+				length = StrPrint(text, "%d/%d", hp, hpMax);
+
+			for (LONG em = TURN_ORDER_HP_EM; em >= TURN_ORDER_HP_EM_MIN && !fits; --em)
+			{
+				LONG charWidth = 0;
+				for (DWORD squeeze = 0; squeeze < 2 && !fits; ++squeeze)
+				{
+					HFONT next = CreateFont(-em * ss, charWidth, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+						NONANTIALIASED_QUALITY, DEFAULT_PITCH, "Palatino Linotype");
+					if (!next)
+						break;
+
+					HGDIOBJ prev = SelectObject(dc, next);
+					if (!oldFont)
+						oldFont = prev;
+					if (font)
+						DeleteObject(font);
+					font = next;
+
+					SIZE extent;
+					TEXTMETRIC metrics;
+					LONG room = (faceWidth - 2) * ss;
+					if (!GetTextExtentPoint32(dc, text, length, &extent) || !GetTextMetrics(dc, &metrics))
+						break;
+
+					fits = extent.cx <= room;
+					if (extent.cx * TURN_ORDER_HP_SQUEEZE > room * 100)
+						break;
+
+					charWidth = metrics.tmAveCharWidth * room / extent.cx;
+				}
+			}
+		}
+
+		SetBkMode(dc, TRANSPARENT);
+		SetTextColor(dc, RGB(255, 255, 255));
+		RECT digit = ScanTurnInk(dc, bits, drawWidth, drawHeight, "0", 1, ss);
+		RECT ink = ScanTurnInk(dc, bits, drawWidth, drawHeight, text, length, ss);
+		LONG left = ink.left, right = ink.right, top = digit.top, bottom = digit.bottom;
+
+		BYTE* mask = NULL;
+		if (right >= 0 && bottom >= 0)
+		{
+			LONG width = faceWidth * scale;
+			LONG height = faceHeight * scale;
+			LONG size = width * height;
+			mask = (BYTE*)MemoryAlloc(size * 2);
+			MemoryZero(mask, size * 2);
+
+			LONG n = TURN_ORDER_HP_SAMPLES;
+			LONG offX = (faceWidth * ss - (right - left + 1)) / 2 - left;
+			LONG offY = (faceHeight - TURN_ORDER_BAND) * ss + (TURN_ORDER_BAND * ss - (bottom - top + 1)) / 2 - top;
+			for (LONG y = (faceHeight - TURN_ORDER_BAND) * scale; y < height; ++y)
+				for (LONG x = 0; x < width; ++x)
+				{
+					LONG sum = 0;
+					for (LONG sy = 0; sy < n; ++sy)
+					{
+						LONG py = y * n + sy - offY;
+						if (py < 0 || py >= drawHeight)
+							continue;
+
+						for (LONG sx = 0; sx < n; ++sx)
+						{
+							LONG px = x * n + sx - offX;
+							if (px >= 0 && px < drawWidth)
+								sum += bits[py * drawWidth + px] >> 8 & 0xFF;
+						}
+					}
+
+					mask[y * width + x] = (BYTE)(sum / (n * n));
+				}
+
+			BYTE* shadow = mask + size;
+			for (LONG y = scale; y < height; ++y)
+				for (LONG x = scale; x < width; ++x)
+					shadow[y * width + x] = mask[(y - scale) * width + x - scale];
+		}
+
+		if (oldFont)
+			SelectObject(dc, oldFont);
+		if (font)
+			DeleteObject(font);
+		SelectObject(dc, oldBitmap);
+		DeleteObject(bitmap);
+		DeleteDC(dc);
+		return mask;
+	}
+
+	DWORD BlendTurnHp(DWORD pix, const BYTE* mask, LONG index, LONG size, DWORD color, DWORD black, const DWORD* masks)
+	{
+		pix = BlendTurnPixel(pix, black, TurnHpAlpha(mask[size + index]), masks);
+		return BlendTurnPixel(pix, color, TurnHpAlpha(mask[index]), masks);
+	}
+
 	VOID ComposeTurnCard(TurnCard* card, DWORD look, DWORD key, BOOL isTrueColor, DWORD bpp, const DWORD* masks)
 	{
 		LONG faceWidth = card->faceSize.x;
@@ -382,6 +563,8 @@ namespace TurnOrder
 
 		DWORD red = TurnColor(RGB(200, 0, 0), isTrueColor, masks);
 		DWORD black = TurnColor(RGB(0, 0, 0), isTrueColor, masks);
+		DWORD hpColor = TurnColor(turnHpColor, isTrueColor, masks);
+		BYTE* hpMask = RenderTurnHp(card->hp, card->hpMax, faceWidth, faceHeight, 1);
 		LONG missing = card->hpMax > 0 ? faceHeight * max(0, card->hpMax - card->hp) / card->hpMax : 0;
 		for (LONG y = 0; y < faceHeight; ++y)
 		{
@@ -394,9 +577,23 @@ namespace TurnOrder
 				if (y >= faceHeight - TURN_ORDER_BAND)
 					pix = BlendTurnPixel(pix, black, TURN_ORDER_BAND_SHADE, masks);
 
+				if (hpMask)
+					pix = BlendTurnHp(pix, hpMask, y * faceWidth + x, faceWidth * faceHeight, hpColor, black, masks);
+
 				SetTurnPixel(card->pixels + ((TURN_ORDER_TOP + 2 + y) * width + 3 + x) * bpp, bpp, pix);
 			}
 		}
+
+		if (hpMask)
+			MemoryFree(hpMask);
+
+		if (card->hp2x)
+		{
+			MemoryFree(card->hp2x);
+			card->hp2x = NULL;
+		}
+		if (card->face2x)
+			card->hp2x = RenderTurnHp(card->hp, card->hpMax, faceWidth, faceHeight, 2);
 
 		BOOL enemy = (look & TURN_LOOK_ENEMY) != 0;
 		if (turnGems[enemy].pixels)
@@ -501,6 +698,7 @@ namespace TurnOrder
 
 		DWORD red = TurnColor(RGB(200, 0, 0), TRUE, masks);
 		DWORD black = TurnColor(RGB(0, 0, 0), TRUE, masks);
+		DWORD hpColor = TurnColor(turnHpColor, TRUE, masks);
 		LONG missing = card->shownHpMax > 0 ? faceHeight * max(0, card->shownHpMax - card->shownHp) / card->shownHpMax : 0;
 		for (LONG y = y0; y < y1; ++y)
 		{
@@ -524,6 +722,8 @@ namespace TurnOrder
 								pix = BlendTurnPixel(pix, red, 141, masks);
 							if (fy >= faceHeight - TURN_ORDER_BAND)
 								pix = BlendTurnPixel(pix, black, TURN_ORDER_BAND_SHADE, masks);
+							if (card->hp2x)
+								pix = BlendTurnHp(pix, card->hp2x, (fy * 2 + sy) * faceWidth * 2 + fx * 2 + sx, faceWidth * faceHeight * 4, hpColor, black, masks);
 							if (card->next)
 								pix = DimPixel(pix, masks);
 						}
@@ -653,24 +853,11 @@ namespace TurnOrder
 				}
 			}
 
-			LONG textLeft = card->divider ? left : left + 1;
-			LONG textRight = card->divider ? left + cardWidth : left + cardWidth - 1;
-			if (textLeft >= clip && textRight <= width - TURN_ORDER_INSET + 1 && top >= 0 && top + card->size.y <= height)
+			if (card->divider && left >= clip && left + cardWidth <= width - TURN_ORDER_INSET + 1 && top >= 0 && top + card->size.y <= height)
 			{
 				CHAR value[32];
-				if (card->divider)
-				{
-					StrPrint(value, "%d", card->hp);
-					DrawTurnText(data, "Medium", "C", TRUE, value, RGB(250, 244, 224), card->next, textLeft + 1, max(top - 1, 0), textRight + 1, top + card->size.y - 1);
-				}
-				else
-				{
-					StrPrint(value, "%d/%d", card->hp, card->hpMax);
-					LONG bandBottom = top + TURN_ORDER_TOP + 2 + card->faceSize.y;
-					LONG bandMiddle = bandBottom - TURN_ORDER_BAND / 2;
-					LONG half = min(13, min(bandMiddle, height - bandMiddle));
-					DrawTurnText(data, "Small", "C", FALSE, value, RGB(240, 232, 208), card->next, max(textLeft - 2, 0), bandMiddle - half, min(textRight + 2, width), bandMiddle + half);
-				}
+				StrPrint(value, "%d", card->hp);
+				DrawTurnText(data, "Medium", "C", TRUE, value, RGB(250, 244, 224), card->next, left + 1, max(top - 1, 0), left + cardWidth + 1, top + card->size.y - 1);
 			}
 		}
 
