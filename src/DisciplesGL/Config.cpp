@@ -1075,7 +1075,7 @@ namespace Config
 		if (action == BindBuildStructure && config.screen.buildStruct)
 			return VK_RETURN;
 
-		if (action == BindClosePopup && config.screen.offer && config.screen.popup && config.binds[action] != VK_RETURN)
+		if (action == BindClosePopup && (config.screen.offer && config.screen.popup && config.binds[action] != VK_RETURN || config.screen.map && config.screen.cancelPanel))
 			return VK_ESCAPE;
 
 		return config.screen.full && bindsList[action].fullNative ? bindsList[action].fullNative : bindsList[action].native;
@@ -1088,7 +1088,7 @@ namespace Config
 		case ScopeAny:
 			return TRUE;
 		case ScopePopup:
-			return config.screen.popup || config.screen.menu || config.screen.full && bindsList[action].fullNative;
+			return config.screen.popup || config.screen.menu || config.screen.full && bindsList[action].fullNative || config.screen.map && config.screen.cancelPanel;
 		case ScopeBattle:
 			return config.battle.active;
 		case ScopeScreen:
@@ -1106,7 +1106,7 @@ namespace Config
 			return FALSE;
 
 		wParam = GetMessageKey(uMsg, wParam);
-		return wParam == config.binds[BindClosePopup] && wParam != bindsList[BindClosePopup].native;
+		return wParam == config.binds[BindClosePopup] && wParam != GetBindNative(BindClosePopup);
 	}
 
 	BOOL IsBindHeld(BindAction action)

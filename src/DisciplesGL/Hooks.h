@@ -447,6 +447,7 @@ namespace Hooks
 		DWORD map_trees_layer;
 		DWORD map_stacks_layer;
 		DWORD batch_texture_search;
+		DWORD map_panel_create;
 	};
 
 	struct BlendData {

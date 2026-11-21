@@ -272,6 +272,7 @@
     <ClCompile Include="BatchTextures.cpp" />
     <ClCompile Include="FasterEndTurn.cpp" />
     <ClCompile Include="TurnSummary.cpp" />
+    <ClCompile Include="CancelPanel.cpp" />
     <ClCompile Include="MapOrder.cpp" />
     <ClCompile Include="TurnIncome.cpp" />
     <ClCompile Include="TextReplace.cpp" />
@@ -326,6 +327,7 @@
     <ClInclude Include="BatchTextures.h" />
     <ClInclude Include="FasterEndTurn.h" />
     <ClInclude Include="TurnSummary.h" />
+    <ClInclude Include="CancelPanel.h" />
     <ClInclude Include="MapOrder.h" />
     <ClInclude Include="TurnIncome.h" />
     <ClInclude Include="TextReplace.h" />

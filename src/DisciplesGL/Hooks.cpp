@@ -42,6 +42,7 @@
 #include "TurnOrder.h"
 #include "FasterEndTurn.h"
 #include "TurnSummary.h"
+#include "CancelPanel.h"
 #include "MapOrder.h"
 #include "TurnIncome.h"
 #include "SaveList.h"
@@ -514,6 +515,7 @@ namespace Hooks
 			0x005AC9E3, // face_load
 			0x0053C5F3, 0x0053C96A, 0x0082FE3C, 0x0082FF20, // map_order
 			0x00514633, // batch_texture_search
+			0x00485CFC, // map_panel_create
 		},
 #pragma endregion
 
@@ -743,6 +745,7 @@ namespace Hooks
 			0x00000000, // face_load
 			0x00000000, 0x00000000, 0x00000000, 0x00000000, // map_order
 			0x00518A13, // batch_texture_search
+			0x004889C4, // map_panel_create
 		},
 #pragma endregion
 
@@ -838,6 +841,7 @@ namespace Hooks
 			0x005B1079, // face_load
 			0x00540757, 0x00540ACE, 0x00838554, 0x00838638, // map_order
 			0x00517FA3, // batch_texture_search
+			0x004885AD, // map_panel_create
 		},
 #pragma endregion
 
@@ -9332,6 +9336,7 @@ namespace Hooks
 
 		FasterEndTurn::Load(hooker, hookSpace, baseOffset);
 		TurnSummary::Load(hooker, hookSpace, baseOffset);
+		CancelPanel::Load(hooker, hookSpace, baseOffset);
 		MapOrder::Load(hooker, hookSpace, baseOffset);
 		TurnIncome::Load(hooker, hookSpace, baseOffset);
 
