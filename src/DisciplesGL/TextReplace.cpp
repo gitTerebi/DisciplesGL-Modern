@@ -33,6 +33,9 @@
 #define TEXT_SLOTS 6
 #define TEXT_LIST_LIMIT 16384
 #define COVER_ALPHA 128
+#define COVER_BITS 1536
+#define VIS_ATLAS_W 1024
+#define VIS_ATLAS_MAX 4096
 
 namespace TextReplace
 {
@@ -42,8 +45,8 @@ namespace TextReplace
 		LONG x, y;
 		LONG l, t, r, b;
 		DWORD fill, line;
-		DWORD layer;
-		BYTE ch, outline, alpha;
+		BYTE ch, outline, alpha, stride;
+		DWORD cover[COVER_BITS / 32];
 	};
 
 	struct GlyphList
@@ -57,9 +60,6 @@ namespace TextReplace
 	{
 		OpenDrawSurface* surface;
 		GlyphList list;
-		DWORD* plane;
-		LONG planeW, planeH;
-		DWORD seq;
 		BOOL dirty;
 		BOOL pixelLock;
 	};
@@ -68,8 +68,6 @@ namespace TextReplace
 	{
 		StateBuffer* frame;
 		GlyphList list;
-		BYTE* vis;
-		BOOL masked;
 		DWORD age;
 	};
 
@@ -139,9 +137,6 @@ namespace TextReplace
 	DWORD slotAge;
 
 	GlyphList current;
-	BYTE* currentVis;
-	BOOL currentMasked;
-	BOOL lastMasked;
 	DWORD lastHash;
 
 	FontCal cals[TEXT_MAX_FONTS];
@@ -433,8 +428,6 @@ namespace TextReplace
 			return;
 
 		FreeList(&entry->list);
-		if (entry->plane)
-			MemoryFree(entry->plane);
 		*entry = entries[--entryCount];
 		lastHit = NULL;
 	}
@@ -473,32 +466,41 @@ namespace TextReplace
 		}
 	}
 
-	BOOL PlaneEnsure(SurfaceEntry* entry)
+	BOOL Covered(const Glyph* glyph, LONG px, LONG py)
 	{
-		LONG width = entry->surface->mode.width;
-		LONG height = entry->surface->mode.height;
-		if (entry->plane && entry->planeW == width && entry->planeH == height)
-			return TRUE;
+		DWORD cx = px - glyph->x, cy = py - glyph->y;
+		DWORD bit = cy * glyph->stride + cx;
+		return cx < glyph->stride && bit < COVER_BITS && glyph->cover[bit >> 5] >> (bit & 31) & 1;
+	}
 
-		if (entry->plane)
-			MemoryFree(entry->plane);
+	VOID Cover(Glyph* glyph, LONG px, LONG py)
+	{
+		DWORD cx = px - glyph->x, cy = py - glyph->y;
+		DWORD bit = cy * glyph->stride + cx;
+		if (cx < glyph->stride && bit < COVER_BITS)
+			glyph->cover[bit >> 5] |= 1u << (bit & 31);
+	}
 
-		entry->plane = (DWORD*)MemoryAlloc(width * height * sizeof(DWORD));
-		if (!entry->plane)
-		{
-			entry->planeW = entry->planeH = 0;
-			return FALSE;
-		}
-
-		MemoryZero(entry->plane, width * height * sizeof(DWORD));
-		entry->planeW = width;
-		entry->planeH = height;
+	BOOL Hidden(const Glyph* glyph)
+	{
+		for (LONG py = glyph->t; py < glyph->b; ++py)
+			for (LONG px = glyph->l; px < glyph->r; ++px)
+				if (!Covered(glyph, px, py))
+					return FALSE;
 		return TRUE;
+	}
+
+	BOOL Masked(const Glyph* glyph)
+	{
+		for (DWORD i = 0; i < COVER_BITS / 32; ++i)
+			if (glyph->cover[i])
+				return TRUE;
+		return FALSE;
 	}
 
 	const CHAR* coverCaller = "";
 
-	VOID Occlude(SurfaceEntry* dst, LONG x, LONG y, LONG width, LONG height, const DWORD* src, LONG stride, BOOL keyed, DWORD key, DWORD seq)
+	VOID Occlude(SurfaceEntry* dst, LONG x, LONG y, LONG width, LONG height, const DWORD* src, LONG stride, BOOL keyed, DWORD key)
 	{
 		GlyphList* list = &dst->list;
 		DWORD keep = 0;
@@ -542,13 +544,16 @@ namespace TextReplace
 					}
 				}
 
-				if (PlaneEnsure(dst))
+				++diag.occluded;
+				for (LONG py = t; py < b; ++py)
+					for (LONG px = l; px < r; ++px)
+						if (!src || !keyed || src[(py - y) * stride + (px - x)] != key)
+							Cover(glyph, px, py);
+
+				if (Hidden(glyph))
 				{
-					++diag.occluded;
-					for (LONG py = t; py < b; ++py)
-						for (LONG px = l; px < r; ++px)
-							if (!src || !keyed || src[(py - y) * stride + (px - x)] != key)
-								dst->plane[py * dst->planeW + px] = seq;
+					++diag.dropped;
+					continue;
 				}
 			}
 
@@ -557,7 +562,7 @@ namespace TextReplace
 		list->count = keep;
 	}
 
-	VOID Carry(SurfaceEntry* dst, LONG dx, LONG dy, SurfaceEntry* src, const RECT* srcRect, DWORD alpha, DWORD seq)
+	VOID Carry(SurfaceEntry* dst, LONG dx, LONG dy, SurfaceEntry* src, const RECT* srcRect, DWORD alpha)
 	{
 		LONG sx = dx - srcRect->left;
 		LONG sy = dy - srcRect->top;
@@ -574,21 +579,6 @@ namespace TextReplace
 			if (l >= r || t >= b)
 				continue;
 
-			if (src->plane)
-			{
-				LONG marked = 0;
-				for (LONG py = t; py < b; ++py)
-					for (LONG px = l; px < r; ++px)
-						if (src->plane[(py - sy) * src->planeW + (px - sx)] > glyph.layer && PlaneEnsure(dst))
-						{
-							dst->plane[py * dst->planeW + px] = seq + 1;
-							++marked;
-						}
-				if (traceLeft && marked)
-					DebugLog("trace DIAG carrymask src %08X ch %d at %d,%d layer %d marked %d of %d", src->surface, glyph.ch, glyph.x, glyph.y, glyph.layer, marked, (r - l) * (b - t));
-			}
-
-			DWORD layer = glyph.layer;
 			glyph.x += sx;
 			glyph.y += sy;
 			glyph.l = l;
@@ -596,7 +586,9 @@ namespace TextReplace
 			glyph.r = r;
 			glyph.b = b;
 			glyph.alpha = (BYTE)(glyph.alpha * alpha / 255);
-			glyph.layer = seq;
+			if (Hidden(&glyph))
+				continue;
+
 			Add(&dst->list, &glyph);
 			++diag.carried;
 		}
@@ -610,19 +602,18 @@ namespace TextReplace
 			return;
 
 		++diag.copies;
-		DWORD seq = dst->seq += 2;
 		if (dst->list.count && alpha >= COVER_ALPHA)
 		{
 			LONG x0 = max(dx, 0), y0 = max(dy, 0);
 			LONG x1 = min(dx + width, (LONG)dst->surface->mode.width), y1 = min(dy + height, (LONG)dst->surface->mode.height);
 			if (x0 < x1 && y0 < y1)
-				Occlude(dst, x0, y0, x1 - x0, y1 - y0, pixels ? pixels + (y0 - dy) * stride + (x0 - dx) : NULL, stride, keyed, key, seq);
+				Occlude(dst, x0, y0, x1 - x0, y1 - y0, pixels ? pixels + (y0 - dy) * stride + (x0 - dx) : NULL, stride, keyed, key);
 		}
 
 		if (src && src != dst && src->list.count && alpha)
 		{
 			DWORD before = dst->list.count;
-			Carry(dst, dx, dy, src, srcRect, alpha, seq);
+			Carry(dst, dx, dy, src, srcRect, alpha);
 			static DWORD offLogs;
 			if (dst->surface->type == SurfaceOther && offLogs < 80 && dst->list.count != before)
 			{
@@ -694,10 +685,9 @@ namespace TextReplace
 			const Glyph* glyph = &list->items[i];
 			any = glyph->l < left + 64 && glyph->r > left && glyph->t < top + 32 && glyph->b > top;
 		}
-		if (!any || !PlaneEnsure(entry))
+		if (!any)
 			return;
 
-		DWORD seq = entry->seq += 2;
 		LONG offset = 30, width = 2;
 		for (LONG idx = 0; idx < 32; ++idx)
 		{
@@ -709,12 +699,12 @@ namespace TextReplace
 				LONG py = y + oy;
 				for (DWORD i = 0; i < list->count; ++i)
 				{
-					const Glyph* glyph = &list->items[i];
+					Glyph* glyph = &list->items[i];
 					if (py < glyph->t || py >= glyph->b)
 						continue;
 					LONG l = max(glyph->l, x0), r = min(glyph->r, x1);
 					for (LONG px = l; px < r; ++px)
-						entry->plane[py * entry->planeW + px] = seq;
+						Cover(glyph, px, py);
 				}
 			}
 
@@ -733,18 +723,8 @@ namespace TextReplace
 		DWORD keep = 0;
 		for (DWORD i = 0; i < list->count; ++i)
 		{
-			Glyph* glyph = &list->items[i];
-			BOOL visible = FALSE;
-			for (LONG py = glyph->t; py < glyph->b && !visible; ++py)
-				for (LONG px = glyph->l; px < glyph->r; ++px)
-					if (entry->plane[py * entry->planeW + px] <= glyph->layer)
-					{
-						visible = TRUE;
-						break;
-					}
-
-			if (visible)
-				list->items[keep++] = *glyph;
+			if (!Hidden(&list->items[i]))
+				list->items[keep++] = list->items[i];
 			else
 				++diag.dropped;
 		}
@@ -797,19 +777,33 @@ namespace TextReplace
 				continue;
 
 			++diag.rows;
-			DWORD seq = entry->seq += 2;
 			LONG length = item->length;
-			for (DWORD g = 0; g < entry->list.count; ++g)
+			GlyphList* list = &entry->list;
+			DWORD keep = 0;
+			for (DWORD g = 0; g < list->count; ++g)
 			{
-				Glyph* glyph = &entry->list.items[g];
-				if (y < glyph->t || y >= glyph->b)
-					continue;
+				Glyph* glyph = &list->items[g];
+				if (y >= glyph->t && y < glyph->b)
+				{
+					BOOL covered = FALSE;
+					LONG l = max(glyph->l, x), r = min(glyph->r, x + length);
+					for (LONG px = l; px < r; ++px)
+						if (item->mskData[px - x] >= COVER_ALPHA)
+						{
+							Cover(glyph, px, y);
+							covered = TRUE;
+						}
 
-				LONG l = max(glyph->l, x), r = min(glyph->r, x + length);
-				for (LONG px = l; px < r; ++px)
-					if (item->mskData[px - x] >= COVER_ALPHA && PlaneEnsure(entry))
-						entry->plane[y * entry->planeW + px] = seq;
+					if (covered && Hidden(glyph))
+					{
+						++diag.dropped;
+						continue;
+					}
+				}
+
+				list->items[keep++] = *glyph;
 			}
+			list->count = keep;
 		}
 	}
 
@@ -838,6 +832,7 @@ namespace TextReplace
 			return FALSE;
 
 		Glyph glyph;
+		MemoryZero(&glyph, sizeof(glyph));
 		glyph.font = *font;
 		glyph.ch = symbol;
 		glyph.x = ox + pt.x;
@@ -853,19 +848,27 @@ namespace TextReplace
 		glyph.line = Hooks::Convert565toRGB(line) & 0x00FFFFFF;
 		glyph.outline = outline ? 1 : 0;
 		glyph.alpha = 255;
-		glyph.layer = entry->seq += 2;
+		glyph.stride = (BYTE)min(sym[0], 255);
 
 		GlyphList* list = &entry->list;
 		DWORD keep = 0;
-		LONG area = (glyph.r - glyph.l) * (glyph.b - glyph.t);
 		for (DWORD i = 0; i < list->count; ++i)
 		{
 			Glyph* item = &list->items[i];
-			LONG w = min(item->r, glyph.r) - max(item->l, glyph.l);
-			LONG h = min(item->b, glyph.b) - max(item->t, glyph.t);
-			LONG itemArea = (item->r - item->l) * (item->b - item->t);
-			if (w > 0 && h > 0 && w * h * 2 >= min(area, itemArea))
-				continue;
+			LONG l = max(item->l, glyph.l), t = max(item->t, glyph.t);
+			LONG r = min(item->r, glyph.r), b = min(item->b, glyph.b);
+			if (l < r && t < b)
+			{
+				for (LONG py = t; py < b; ++py)
+					for (LONG px = l; px < r; ++px)
+						Cover(item, px, py);
+
+				if (Hidden(item))
+				{
+					++diag.dropped;
+					continue;
+				}
+			}
 			list->items[keep++] = *item;
 		}
 		list->count = keep;
@@ -919,7 +922,6 @@ namespace TextReplace
 
 					slot->frame = frame;
 					slot->list.count = 0;
-					slot->masked = FALSE;
 					if (newest && newest->list.count && Reserve(&slot->list, newest->list.count))
 					{
 						MemoryCopy(slot->list.items, newest->list.items, newest->list.count * sizeof(Glyph));
@@ -937,7 +939,6 @@ namespace TextReplace
 			slot->frame = frame;
 			slot->age = ++slotAge;
 			slot->list.count = 0;
-			slot->masked = FALSE;
 
 			LONG width = config.mode->width;
 			LONG height = config.mode->height;
@@ -947,38 +948,7 @@ namespace TextReplace
 				{
 					Glyph glyph = entry->list.items[i];
 					if (traceLeft)
-					{
-						LONG masked = 0;
-						if (entry->plane)
-							for (LONG py = glyph.t; py < glyph.b; ++py)
-								for (LONG px = glyph.l; px < glyph.r; ++px)
-									masked += entry->plane[py * entry->planeW + px] > glyph.layer;
-						DebugLog("trace DIAG present ch %d font %08X at %d,%d rect %d,%d,%d,%d layer %d masked %d", glyph.ch, glyph.font, glyph.x, glyph.y, glyph.l, glyph.t, glyph.r, glyph.b, glyph.layer, masked);
-					}
-					if (entry->plane)
-					{
-						for (LONG py = glyph.t; py < glyph.b; ++py)
-							for (LONG px = glyph.l; px < glyph.r; ++px)
-							{
-								if (entry->plane[py * entry->planeW + px] <= glyph.layer)
-									continue;
-
-								LONG fx = px - left, fy = py - top;
-								if (fx < 0 || fy < 0 || fx >= width || fy >= height)
-									continue;
-
-								if (!slot->masked)
-								{
-									if (!slot->vis)
-										slot->vis = (BYTE*)MemoryAlloc(width * height);
-									if (!slot->vis)
-										continue;
-									MemorySet(slot->vis, 255, width * height);
-									slot->masked = TRUE;
-								}
-								slot->vis[fy * width + fx] = 0;
-							}
-					}
+						DebugLog("trace DIAG present ch %d font %08X at %d,%d rect %d,%d,%d,%d masked %d", glyph.ch, glyph.font, glyph.x, glyph.y, glyph.l, glyph.t, glyph.r, glyph.b, Masked(&glyph));
 
 					glyph.x -= left;
 					glyph.y -= top;
@@ -1353,15 +1323,40 @@ namespace TextReplace
 		return cal;
 	}
 
-	DWORD currentVisW, currentVisH;
+	BYTE* visAtlas;
+	LONG visAtlasRows;
 
 	DWORD Hash(const GlyphList* list)
 	{
 		DWORD hash = 2166136261u;
-		const BYTE* data = (const BYTE*)list->items;
-		for (DWORD i = 0, size = list->count * sizeof(Glyph); i < size; ++i)
+		const DWORD* data = (const DWORD*)list->items;
+		for (DWORD i = 0, size = list->count * sizeof(Glyph) / sizeof(DWORD); i < size; ++i)
 			hash = (hash ^ data[i]) * 16777619u;
 		return hash ^ list->count;
+	}
+
+	BOOL VisReserve(LONG rows, LONG used)
+	{
+		if (rows <= visAtlasRows)
+			return TRUE;
+
+		LONG capacity = visAtlasRows ? visAtlasRows : 256;
+		while (capacity < rows)
+			capacity *= 2;
+
+		BYTE* atlas = (BYTE*)MemoryAlloc(VIS_ATLAS_W * capacity);
+		if (!atlas)
+			return FALSE;
+
+		if (visAtlas)
+		{
+			MemoryCopy(atlas, visAtlas, VIS_ATLAS_W * used);
+			MemoryFree(visAtlas);
+		}
+
+		visAtlas = atlas;
+		visAtlasRows = capacity;
+		return TRUE;
 	}
 
 	BOOL Prepare(StateBufferAligned* frame, BOOL active)
@@ -1371,7 +1366,6 @@ namespace TextReplace
 
 		DiagFlush();
 		current.count = 0;
-		currentMasked = FALSE;
 		if (active)
 		{
 			++diag.renders;
@@ -1393,26 +1387,6 @@ namespace TextReplace
 						MemoryCopy(current.items, slot->list.items, slot->list.count * sizeof(Glyph));
 						current.count = slot->list.count;
 					}
-
-					if (slot->masked && slot->vis)
-					{
-						DWORD width = config.mode->width;
-						DWORD height = config.mode->height;
-						if (!currentVis || currentVisW != width || currentVisH != height)
-						{
-							if (currentVis)
-								MemoryFree(currentVis);
-							currentVis = (BYTE*)MemoryAlloc(width * height);
-							currentVisW = currentVis ? width : 0;
-							currentVisH = currentVis ? height : 0;
-						}
-
-						if (currentVis)
-						{
-							MemoryCopy(currentVis, slot->vis, width * height);
-							currentMasked = TRUE;
-						}
-					}
 					break;
 				}
 			}
@@ -1420,9 +1394,8 @@ namespace TextReplace
 		}
 
 		DWORD hash = Hash(&current);
-		BOOL changed = hash != lastHash || currentMasked || lastMasked;
+		BOOL changed = hash != lastHash;
 		lastHash = hash;
-		lastMasked = currentMasked;
 		return changed;
 	}
 
@@ -1560,23 +1533,6 @@ namespace TextReplace
 
 			GLActiveTexture(GL_TEXTURE1);
 			GLBindTexture(GL_TEXTURE_2D, gl.visTexture);
-			if (currentMasked)
-			{
-				if (gl.visW != (LONG)currentVisW || gl.visH != (LONG)currentVisH)
-				{
-					gl.visW = currentVisW;
-					gl.visH = currentVisH;
-					GLTexImage2D(GL_TEXTURE_2D, 0, GL_R8, gl.visW, gl.visH, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
-				}
-
-				GLPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-				GLPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-				GLTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, gl.visW, gl.visH, GL_RED, GL_UNSIGNED_BYTE, currentVis);
-				GLPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-				++diag.maskedFrames;
-			}
-			GLUniform1i(gl.visLocation, currentMasked ? 1 : 0);
-
 			GLActiveTexture(GL_TEXTURE0);
 			GLBindTexture(GL_TEXTURE_2D, gl.texture);
 
@@ -1591,19 +1547,24 @@ namespace TextReplace
 					gl.vertexCapacity = 0;
 			}
 
-			DWORD count = 0;
+			DWORD count = 0, maskedCount = 0;
+			LONG penX = 0, penY = 0, shelf = 0;
 			FLOAT rw = (FLOAT)rect->width;
 			FLOAT rh = (FLOAT)rect->height;
-			FLOAT vw = (FLOAT)(currentMasked ? currentVisW : frameWidth);
-			FLOAT vh = (FLOAT)(currentMasked ? currentVisH : frameHeight);
 			FLOAT texels = (FLOAT)sheet.header->texels;
 			FLOAT baseX = (FLOAT)((LONG)(config.mode->width - frameWidth) >> 1);
 			FLOAT baseY = (FLOAT)((LONG)(config.mode->height - frameHeight) >> 1);
 			FLOAT aw = (FLOAT)sheet.header->atlasW;
 			FLOAT ah = (FLOAT)sheet.header->atlasH;
-			for (DWORD i = 0; gl.vertices && i < current.count; ++i)
+			for (DWORD n = 0; gl.vertices && n < current.count * 2; ++n)
 			{
-				const Glyph* glyph = &current.items[i];
+				BOOL unmaskedPass = n >= current.count;
+				if (n == current.count)
+					maskedCount = count;
+
+				const Glyph* glyph = &current.items[unmaskedPass ? n - current.count : n];
+				if (Masked(glyph) == unmaskedPass)
+					continue;
 
 				DWORD calIndex = 0;
 				while (calIndex < calCount && cals[calIndex].font != glyph->font)
@@ -1653,15 +1614,71 @@ namespace TextReplace
 				if (qx0 >= qx1 || qy0 >= qy1)
 					continue;
 
+				FLOAT gx0 = qx0 / gx + ox, gy0 = qy0 / gy + oy, gx1 = qx1 / gx + ox, gy1 = qy1 / gy + oy;
+				FLOAT va0 = 0.0f, vb0 = 0.0f, va1 = 0.0f, vb1 = 0.0f;
+				if (!unmaskedPass)
+				{
+					LONG cx0 = (LONG)MathFloor(gx0) - 1, cy0 = (LONG)MathFloor(gy0) - 1;
+					LONG cw = (LONG)MathCeil(gx1) + 1 - cx0, ch = (LONG)MathCeil(gy1) + 1 - cy0;
+					if (penX + cw > VIS_ATLAS_W)
+					{
+						penX = 0;
+						penY += shelf;
+						shelf = 0;
+					}
+					if (cw > VIS_ATLAS_W || penY + ch > VIS_ATLAS_MAX || !VisReserve(penY + ch, penY + shelf))
+						continue;
+
+					for (LONG y = 0; y < ch; ++y)
+					{
+						LONG vy = min(max(cy0 + y, glyph->t), glyph->b - 1);
+						BYTE* row = visAtlas + (penY + y) * VIS_ATLAS_W + penX;
+						for (LONG x = 0; x < cw; ++x)
+							row[x] = Covered(glyph, min(max(cx0 + x, glyph->l), glyph->r - 1), vy) ? 0 : 255;
+					}
+
+					va0 = penX - cx0 + gx0;
+					vb0 = penY - cy0 + gy0;
+					va1 = penX - cx0 + gx1;
+					vb1 = penY - cy0 + gy1;
+					penX += cw;
+					shelf = max(shelf, ch);
+				}
+
 				Emit(&gl.vertices[count],
 					qx0 / rw * 2.0f - 1.0f, 1.0f - qy0 / rh * 2.0f, qx1 / rw * 2.0f - 1.0f, 1.0f - qy1 / rh * 2.0f,
 					(sg->ax + (qx0 - x0) / tx) / aw, (sg->ay + (qy0 - y0) / ty) / ah,
 					(sg->ax + (qx1 - x0) / tx) / aw, (sg->ay + (qy1 - y0) / ty) / ah,
-					(qx0 / gx + ox) / vw, (qy0 / gy + oy) / vh, (qx1 / gx + ox) / vw, (qy1 / gy + oy) / vh,
+					va0, vb0, va1, vb1,
 					glyph->fill | ((DWORD)glyph->alpha << 24), glyph->outline ? glyph->line | 0xFF000000 : glyph->line);
 				count += 6;
 			}
 			diag.drawn += count / 6;
+
+			LONG visRows = penY + shelf;
+			if (maskedCount && visRows)
+			{
+				GLActiveTexture(GL_TEXTURE1);
+				if (gl.visW != VIS_ATLAS_W || gl.visH < visRows)
+				{
+					gl.visW = VIS_ATLAS_W;
+					gl.visH = visAtlasRows;
+					GLTexImage2D(GL_TEXTURE_2D, 0, GL_R8, gl.visW, gl.visH, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+				}
+
+				GLPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+				GLPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+				GLTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VIS_ATLAS_W, visRows, GL_RED, GL_UNSIGNED_BYTE, visAtlas);
+				GLPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+				GLActiveTexture(GL_TEXTURE0);
+				++diag.maskedFrames;
+
+				for (DWORD i = 0; i < maskedCount; ++i)
+				{
+					gl.vertices[i].vu /= gl.visW;
+					gl.vertices[i].vv /= gl.visH;
+				}
+			}
 
 			if (count)
 			{
@@ -1669,7 +1686,16 @@ namespace TextReplace
 				GLBufferData(GL_ARRAY_BUFFER, count * sizeof(Vertex), gl.vertices, GL_STREAM_DRAW);
 				GLEnable(GL_BLEND);
 				GLBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-				GLDrawArrays(GL_TRIANGLES, 0, count);
+				if (maskedCount)
+				{
+					GLUniform1i(gl.visLocation, 1);
+					GLDrawArrays(GL_TRIANGLES, 0, maskedCount);
+				}
+				if (count > maskedCount)
+				{
+					GLUniform1i(gl.visLocation, 0);
+					GLDrawArrays(GL_TRIANGLES, maskedCount, count - maskedCount);
+				}
 				GLDisable(GL_BLEND);
 			}
 		}
