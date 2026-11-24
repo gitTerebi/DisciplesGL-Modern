@@ -46,6 +46,7 @@
 #include "MapOrder.h"
 #include "TurnIncome.h"
 #include "SaveList.h"
+#include "SaveFolders.h"
 #include "ShopFrame.h"
 #include "WalkSpeed.h"
 #include "ScrollPacing.h"
@@ -516,6 +517,11 @@ namespace Hooks
 			0x0053C5F3, 0x0053C96A, 0x0082FE3C, 0x0082FF20, // map_order
 			0x00514633, // batch_texture_search
 			0x00485CFC, // map_panel_create
+			0x00612D25, 0x004C069D, 0x004C070B, 0x004C1064, 0x004BB760, 0x004BB7C4, 0x004DB969, 0x00428F09, // save_folder
+			0x004BF35F, 0x004BF3D1, 0x004DB89F, // save_folder_screen
+			0x004C0613, 0x004F1464, 0x0047CFA4, 0x004D741B, 0x00507726, 0x00507736, 0x00507746, 0x00534723, 0x00531569, 0x00531548, 0x004C1499, 0x004BBD96, // save_folder_ui
+			0x00505130, 0x005FD050, 0x00502EA1, 0x00661A6D, 0x00502FFD, 0x005031A6, // save_folder_load
+			0x0040F642, 0x005DE35F, // save_folder_map
 		},
 #pragma endregion
 
@@ -746,6 +752,11 @@ namespace Hooks
 			0x00000000, 0x00000000, 0x00000000, 0x00000000, // map_order
 			0x00518A13, // batch_texture_search
 			0x004889C4, // map_panel_create
+			0x0061B7AD, 0x004C4001, 0x004C406F, 0x004C49C8, 0x004BF008, 0x004BF06C, 0x004DFCAB, 0x0042A5D1, // save_folder
+			0x004C2D06, 0x004C2D78, 0x004DFBE1, // save_folder_screen
+			0x004C3F77, 0x004BF826, 0x005FCBF7, 0x0040306A, 0x0050BAAF, 0x0050BABF, 0x0050BACF, 0x005391F9, 0x00536047, 0x00536026, 0x004C4DFD, 0x004BF628, // save_folder_ui
+			0x00509530, 0x006055CC, 0x0050723C, 0x0066CB5C, 0x00507398, 0x00507541, // save_folder_load
+			0x0040FA2C, 0x005E5583, // save_folder_map
 		},
 #pragma endregion
 
@@ -842,6 +853,11 @@ namespace Hooks
 			0x00540757, 0x00540ACE, 0x00838554, 0x00838638, // map_order
 			0x00517FA3, // batch_texture_search
 			0x004885AD, // map_panel_create
+			0x0061A2C2, 0x004C365A, 0x004C36C8, 0x004C4021, 0x004BE66C, 0x004BE6D0, 0x004DF327, 0x00429FEB, // save_folder
+			0x004C234F, 0x004C23C1, 0x004DF25D, // save_folder_screen
+			0x004C35D0, 0x0041B1AD, 0x0045303D, 0x00402DB0, 0x0050AFB3, 0x0050AFC3, 0x0050AFD3, 0x00538801, 0x00535665, 0x00535644, 0x004C4456, 0x004BEC8C, // save_folder_ui
+			0x00508820, 0x006040D9, 0x0050657A, 0x0066B49C, 0x005066D6, 0x0050687F, // save_folder_load
+			0x0040F646, 0x005E42A0, // save_folder_map
 		},
 #pragma endregion
 
@@ -4198,6 +4214,37 @@ namespace Hooks
 		return typeDescriptor ? (const CHAR*)(typeDescriptor + 8) : NULL;
 	}
 
+	BOOL IsTextEntryClass(const CHAR* name)
+	{
+		static const CHAR* const classes[] = {
+			".?AVCSaveGameInterf@@",
+			".?AVCEditBoxInterf@@",
+			".?AVCChangeLeaderNameInterf@@",
+			".?AVCChangeFirstLeaderNameInterf@@",
+			".?AVCChatInterf@@",
+			".?AVCMenuLord@@",
+			".?AVCMenuHotseatLobby@@",
+			".?AVCMenuNewSkirmishMulti@@",
+			".?AVCMenuNewSkirmishMultiLobby@@",
+			".?AVCMenuNewSkirmishGameSpy@@",
+			".?AVCMenuLoadSkirmishMulti@@",
+			".?AVCMenuLoadSkirmishGameSpy@@",
+			".?AVCMenuLobby@@",
+			".?AVCMenuLobbyHost@@",
+			".?AVCMenuLobbyJoin@@",
+			".?AVCMenuQuickLobby@@",
+			".?AVCMenuSession@@",
+			".?AVCMenuSessionGameSpy@@",
+		};
+
+		if (name)
+			for (DWORD i = 0; i < sizeof(classes) / sizeof(*classes); ++i)
+				if (!StrCompare(name, classes[i]))
+					return TRUE;
+
+		return FALSE;
+	}
+
 	DWORD battleAddress;
 	BOOL bordersDetect;
 	VOID __stdcall SetAnimSpeed();
@@ -4223,6 +4270,7 @@ namespace Hooks
 			config.screen.strategic = name && !StrCompare(name, ".?AVCStratInterf@@");
 			config.screen.offer = name && (!StrCompare(name, ".?AVCDiploMsgBox@@") || !StrCompare(name, ".?AVCOfferInterf@@"));
 			config.screen.spellCast = name && !StrCompare(name, ".?AVCSpellCastInterf@@");
+			config.screen.textEntry = IsTextEntryClass(name);
 			loadClass = name && (!StrCompare(name, ".?AVCLoadGameInterf@@") || !StrCompareNum(name, ".?AVCMenuLoad", 13));
 		}
 
@@ -4398,6 +4446,26 @@ namespace Hooks
 		SetMapSpeed();
 	}
 
+	VOID FindNewestSave(CHAR* dir, DWORD dirLen, const CHAR* pattern, CHAR* path, FILETIME* newest)
+	{
+		StrCopy(dir + dirLen, pattern);
+		WIN32_FIND_DATA find;
+		HANDLE hFind = FindFirstFile(dir, &find);
+		if (hFind != INVALID_HANDLE_VALUE)
+		{
+			do
+			{
+				if (!(find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && CompareFileTime(&find.ftLastWriteTime, newest) > 0 && dirLen + StrLength(find.cFileName) < MAX_PATH)
+				{
+					*newest = find.ftLastWriteTime;
+					MemoryCopy(path, dir, dirLen);
+					StrCopy(path + dirLen, find.cFileName);
+				}
+			} while (FindNextFile(hFind, &find));
+			FindClose(hFind);
+		}
+	}
+
 	BOOL ContinueGame(HWND hWnd, const CHAR* pattern)
 	{
 		if (!msgs.MID_STARTMENU)
@@ -4421,20 +4489,24 @@ namespace Hooks
 			return FALSE;
 
 		CHAR path[MAX_PATH];
-		StrCopy(dir + dirLen, pattern);
 		path[0] = NULL;
 		FILETIME newest = {};
+		FindNewestSave(dir, dirLen, pattern, path, &newest);
+
+		StrCopy(dir + dirLen, "*");
 		WIN32_FIND_DATA find;
 		HANDLE hFind = FindFirstFile(dir, &find);
 		if (hFind != INVALID_HANDLE_VALUE)
 		{
 			do
 			{
-				if (!(find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && CompareFileTime(&find.ftLastWriteTime, &newest) > 0 && dirLen + StrLength(find.cFileName) < MAX_PATH)
+				DWORD subLen = dirLen + StrLength(find.cFileName) + 1;
+				if ((find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && StrCompare(find.cFileName, ".") && StrCompare(find.cFileName, "..") && subLen + StrLength(pattern) < MAX_PATH)
 				{
-					newest = find.ftLastWriteTime;
-					MemoryCopy(path, dir, dirLen);
-					StrCopy(path + dirLen, find.cFileName);
+					CHAR sub[MAX_PATH];
+					MemoryCopy(sub, dir, dirLen);
+					StrPrint(sub + dirLen, "%s\\", find.cFileName);
+					FindNewestSave(sub, subLen, pattern, path, &newest);
 				}
 			} while (FindNextFile(hFind, &find));
 			FindClose(hFind);
@@ -5861,7 +5933,7 @@ namespace Hooks
 	{
 		SHORT state = Config::FindBind(WM_KEYDOWN, key) >= 0 || Config::IsBindBlocked(WM_KEYDOWN, key) ? 0 : GetAsyncKeyState(key);
 
-		for (DWORD i = 0; i < BindCount; ++i)
+		for (DWORD i = 0; i < BindCount && !config.screen.textEntry; ++i)
 		{
 			if (config.binds[i] && (Config::GetBindNative((BindAction)i) == key || bindsList[i].ctrl && key == VK_CONTROL) && Config::IsBindActive((BindAction)i))
 				state |= GetAsyncKeyState(config.binds[i]);
@@ -6993,10 +7065,11 @@ namespace Hooks
 
 		CHAR search[MAX_PATH];
 		DWORD dirLen = slash - autoSaveFile + 1;
-		if (dirLen >= sizeof(search) - 16)
+		if (dirLen + StrLength(currentName) >= sizeof(search) - 16)
 			return;
 
 		MemoryCopy(search, autoSaveFile, dirLen);
+		dirLen += StrPrint(search + dirLen, "%s\\", currentName);
 		StrCopy(search + dirLen, "*.sg");
 
 		AutoSaveArchive files[AUTO_SAVE_ARCHIVE_LIMIT];
@@ -7012,7 +7085,7 @@ namespace Hooks
 				{
 					if (count < sizeof(files) / sizeof(files[0]))
 					{
-						MemoryCopy(files[count].path, autoSaveFile, dirLen);
+						MemoryCopy(files[count].path, search, dirLen);
 						StrCopy(files[count].path + dirLen, find.cFileName);
 						files[count].turn = turn;
 						files[count].writeTime = find.ftLastWriteTime;
@@ -7029,7 +7102,7 @@ namespace Hooks
 						}
 
 						CHAR path[MAX_PATH];
-						MemoryCopy(path, autoSaveFile, dirLen);
+						MemoryCopy(path, search, dirLen);
 						StrCopy(path + dirLen, find.cFileName);
 
 						LONG cmp = CompareFileTime(&find.ftLastWriteTime, &files[oldest].writeTime);
@@ -7071,10 +7144,12 @@ namespace Hooks
 			if (slash)
 				dirLen = slash - autoSaveFile + 1;
 
-			if (dirLen >= sizeof(dst) - 80)
+			if (dirLen >= sizeof(dst) - 160)
 				return;
 
 			MemoryCopy(dst, autoSaveFile, dirLen);
+			dirLen += StrPrint(dst + dirLen, "%s\\", currentName);
+			CreateDirectory(dst, NULL);
 			if (info.scenario[0] && info.turn)
 				StrPrint(dst + dirLen, "%s T%04u.sg", currentName, info.turn);
 			else if (info.scenario[0])
@@ -9286,6 +9361,7 @@ namespace Hooks
 		}
 
 		SaveList::Load(hooker, hookSpace, baseOffset);
+		SaveFolders::Load(hooker, hookSpace, baseOffset);
 
 		if (hookSpace->item_drop && ReadDWord(hooker, hookSpace->item_msgbox + 1, &msgBoxProlog))
 		{

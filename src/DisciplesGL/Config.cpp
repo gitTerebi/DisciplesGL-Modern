@@ -1054,6 +1054,9 @@ namespace Config
 
 	INT FindBind(UINT uMsg, WPARAM wParam)
 	{
+		if (config.screen.textEntry)
+			return -1;
+
 		wParam = GetMessageKey(uMsg, wParam);
 		if (!wParam || (uMsg != WM_CHAR && IsTwinChord(wParam)))
 			return -1;
@@ -1102,7 +1105,7 @@ namespace Config
 
 	BOOL IsBindBlocked(UINT uMsg, WPARAM wParam)
 	{
-		if (!config.screen.map || !config.binds[BindClosePopup])
+		if (config.screen.textEntry || !config.screen.map || !config.binds[BindClosePopup])
 			return FALSE;
 
 		wParam = GetMessageKey(uMsg, wParam);

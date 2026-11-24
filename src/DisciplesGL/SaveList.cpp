@@ -100,8 +100,14 @@ namespace SaveList
 		StrCopy(path + dirLen, "AutoSave.sg");
 
 		Hooks::AutoSaveInfo info;
-		if (Hooks::ReadAutoSaveInfo(path, &info))
-			PinMatches(front, end, size, info.scenario[0] ? info.scenario : "AutoSave");
+		if (!Hooks::ReadAutoSaveInfo(path, &info))
+		{
+			StrCopy(path + dirLen, "..\\AutoSave.sg");
+			if (!Hooks::ReadAutoSaveInfo(path, &info))
+				return;
+		}
+
+		PinMatches(front, end, size, info.scenario[0] ? info.scenario : "AutoSave");
 	}
 
 	VOID __fastcall PinSaveList(BYTE* list)

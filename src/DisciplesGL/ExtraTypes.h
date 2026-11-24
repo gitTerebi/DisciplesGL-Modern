@@ -509,6 +509,7 @@ struct ConfigItems {
 		BOOL buildStruct;
 		BOOL offer;
 		BOOL spellCast;
+		BOOL textEntry;
 		BOOL cancelPanel;
 	} screen;
 

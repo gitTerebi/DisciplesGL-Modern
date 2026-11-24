@@ -448,6 +448,37 @@ namespace Hooks
 		DWORD map_stacks_layer;
 		DWORD batch_texture_search;
 		DWORD map_panel_create;
+		DWORD save_folder_get;
+		DWORD save_folder_save_list1;
+		DWORD save_folder_save_list2;
+		DWORD save_folder_save_exists;
+		DWORD save_folder_load_list1;
+		DWORD save_folder_load_list2;
+		DWORD save_folder_menu_list;
+		DWORD save_folder_make_path;
+		DWORD save_folder_save_create;
+		DWORD save_folder_load_create;
+		DWORD save_folder_menu_refill;
+		DWORD save_folder_save_build;
+		DWORD save_folder_assign;
+		DWORD save_folder_dialog;
+		DWORD save_folder_menu_dialog;
+		DWORD save_folder_find_button;
+		DWORD save_folder_find_edit;
+		DWORD save_folder_find_list;
+		DWORD save_folder_edit_set;
+		DWORD save_folder_list_count;
+		DWORD save_folder_list_index;
+		DWORD save_folder_save_select;
+		DWORD save_folder_load_select;
+		DWORD save_folder_alloc;
+		DWORD save_folder_file_list;
+		DWORD save_folder_file_wrap;
+		DWORD save_folder_net_list;
+		DWORD save_folder_net_wrap;
+		DWORD save_folder_combine;
+		DWORD save_folder_object_map;
+		DWORD save_folder_scenario_info;
 	};
 
 	struct BlendData {
@@ -483,6 +514,7 @@ namespace Hooks
 
 	extern DWORD(__fastcall* Convert565toRGB)(DWORD);
 
+	VOID SanitizeAutoSaveName(CHAR* name);
 	BOOL ReadAutoSaveInfo(const CHAR* path, AutoSaveInfo* info);
 	INT __stdcall MessageBoxHook(HWND, LPCSTR, LPCSTR, UINT);
 	VOID PrintText(CHAR* str);
