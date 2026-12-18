@@ -1271,6 +1271,27 @@ namespace TextReplace
 		return best;
 	}
 
+	BOOL LocaleSet(BYTE ch, DWORD* set)
+	{
+		static const BYTE polish[] = { 0x8C, 0x8F, 0x9C, 0x9F, 0xA3, 0xA5, 0xAF, 0xB3, 0xB9, 0xBF, 0xC6, 0xCA, 0xD1, 0xD3, 0xE6, 0xEA, 0xF1, 0xF3 };
+		BYTE charset;
+		WORD language = PRIMARYLANGID(LANGIDFROMLCID(config.locales.current.id));
+		if (language == LANG_POLISH && MemoryChar(polish, ch, sizeof(polish)))
+			charset = EASTEUROPE_CHARSET;
+		else if (language == LANG_RUSSIAN && ch >= 0xC0)
+			charset = RUSSIAN_CHARSET;
+		else
+			return FALSE;
+
+		for (DWORD i = 0; i < sheet.header->charsetCount; ++i)
+			if (sheet.header->charsets[i] == charset)
+			{
+				*set = i;
+				return TRUE;
+			}
+		return FALSE;
+	}
+
 	BOOL CharOk(FontCal* cal, BYTE ch)
 	{
 		if (!cal->ok[ch])
@@ -1281,14 +1302,16 @@ namespace TextReplace
 			{
 				FLOAT threshold = InkCount(symbol) < 8 ? 0.34f : 0.55f;
 				LONG bx, by;
-				FLOAT best = MatchGlyph(symbol, &SheetGlyphs(cal->index, cal->base)[ch], cal->offX, cal->offY, threshold, &bx, &by);
-				cal->set[ch] = (BYTE)cal->base;
-				if (ch >= 0x80)
+				DWORD first = cal->base;
+				BOOL known = LocaleSet(ch, &first);
+				FLOAT best = MatchGlyph(symbol, &SheetGlyphs(cal->index, first)[ch], cal->offX, cal->offY, threshold, &bx, &by);
+				cal->set[ch] = (BYTE)first;
+				if (ch >= 0x80 && (!known || best < threshold))
 					for (DWORD set = 0; set < sheet.header->charsetCount; ++set)
 					{
 						LONG sx, sy;
 						FLOAT score;
-						if (set != cal->base && (score = MatchGlyph(symbol, &SheetGlyphs(cal->index, set)[ch], cal->offX, cal->offY, threshold, &sx, &sy)) > best)
+						if (set != first && (score = MatchGlyph(symbol, &SheetGlyphs(cal->index, set)[ch], cal->offX, cal->offY, threshold, &sx, &sy)) > best)
 						{
 							best = score;
 							bx = sx;
